@@ -2,11 +2,11 @@ name: business-contact-search
 
 services:
   app:
-    image: ${APP_IMAGE:-ghcr.io/zeon1001/business-contact-search:main}
-    pull_policy: ${APP_PULL_POLICY:-always}
+    image: ${APP_IMAGE:-business-contact-search:local}
+    pull_policy: ${APP_PULL_POLICY:-never}
     build:
-      # Optional source build: set APP_BUILD_CONTEXT=., APP_IMAGE to a local tag,
-      # and APP_PULL_POLICY=never when building an authenticated local clone.
+      # Public GitHub source build; no GitHub account or token is required.
+      # Set APP_BUILD_CONTEXT=. to build a local checkout instead.
       context: ${APP_BUILD_CONTEXT:-https://github.com/zeon1001/Business-Contact-Search.git#main}
     restart: unless-stopped
     ports:

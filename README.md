@@ -10,28 +10,36 @@ Install Docker Engine, Buildx, and the Compose plugin using the [official Ubuntu
 
 ### 1. Get the deployment files
 
-The repository can stay private. Clone it using your GitHub sign-in (use a personal access token when Git prompts for an HTTPS password), then create a private deployment environment file:
+The source repository is public. Download just the deployment files; no GitHub account, token, or source checkout is required:
 
 ```bash
-git clone https://github.com/zeon1001/Business-Contact-Search.git business-contact-search
+mkdir -p business-contact-search
 cd business-contact-search
-cp .env.example .env
+curl -fL https://raw.githubusercontent.com/zeon1001/Business-Contact-Search/main/compose.yaml -o compose.yaml
+curl -fL https://raw.githubusercontent.com/zeon1001/Business-Contact-Search/main/.env.example -o .env
 chmod 600 .env
 ```
 
-The default Compose service pulls the prebuilt application from **GitHub Container Registry** at `ghcr.io/zeon1001/business-contact-search:main`. GitHub Actions builds, tests, and publishes this image on successful pushes to `main`; wait for the **Docker validation** workflow to pass before the first deployment. It also publishes a tag containing the full Git commit SHA. Set `APP_IMAGE` to that SHA tag for a repeatable release. Images built by this workflow target Linux amd64; ARM hosts can build the source locally if the supporting map images are available for their architecture.
+The default Compose configuration builds the app directly from the public GitHub repository using `APP_BUILD_CONTEXT`. `APP_IMAGE=business-contact-search:local` names the resulting local image, and `APP_PULL_POLICY=never` reuses that image when starting containers. Run the explicit build command in step 4 before the first startup and when upgrading. No `docker login` is needed for this deployment path. The supporting services also use publicly available images.
 
-For a private image, create a GitHub **personal access token (classic)** with `read:packages` and access to this package, then sign in on the Docker host:
-
-```bash
-docker login ghcr.io --username YOUR_GITHUB_USERNAME
-```
-
-Paste the token at the password prompt. Keep it out of `.env` and the Compose file. Source cloning and image pulling use separate Git/GHCR authentication. The workflow uses its built-in `GITHUB_TOKEN` with package write permission; no publisher token needs to be stored in the repository. See [GitHub Container Registry authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).
+For a repeatable source release, replace `#main` in `APP_BUILD_CONTEXT` with a tested Git tag or full commit SHA. You can also clone the public repository without signing in and set `APP_BUILD_CONTEXT=.` to build your local checkout. Compose supports [public Git URLs as build contexts](https://docs.docker.com/reference/compose-file/build/#context).
 
 Edit `.env`. Set `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `BROWSER_TOKEN`, `OSM_DB_PASSWORD`, and `NOMINATIM_PASSWORD` to **different randomly generated values**. Run `openssl rand -hex 32` separately for each value. Hexadecimal values also avoid shell/Compose interpolation and the upstream tile image's SQL password quoting limitations. Do not use the example's `supersecret` token. Set `DATA_ROOT` to an absolute directory on your persistent storage, for example `/data/business-contact-search`. Keep this path unchanged when upgrading or moving the Compose files.
 
-To build from the checkout instead of pulling the image, set all three values in `.env`: `APP_BUILD_CONTEXT=.`, `APP_IMAGE=business-contact-search:local`, and `APP_PULL_POLICY=never`. Then use `docker compose build --pull app` in place of `docker compose pull app`. For a public source repository, `APP_BUILD_CONTEXT` can also use a [Git build context URL](https://docs.docker.com/reference/compose-file/build/#context), pinned to a tag or commit SHA. Never embed a Git token in that URL.
+#### Optional prebuilt container image
+
+GitHub Actions builds, tests, and publishes `ghcr.io/zeon1001/business-contact-search:main` after successful pushes to `main`, along with a full commit-SHA tag. These workflow-built images target Linux amd64. The public-source build above remains available when a prebuilt image cannot be pulled.
+
+**Repository visibility and container-package visibility are separate.** Making this repository public does not automatically make its existing GHCR package public. The published package currently requires authentication, so it is not the default deployment path. To enable anonymous image pulls, the project owner must open the [container package](https://github.com/users/zeon1001/packages/container/package/business-contact-search), select **Package settings > Change visibility > Public**, and confirm the change. See [GitHub's package visibility instructions](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility#configuring-visibility-of-packages-for-your-personal-account).
+
+Once the package is public, anyone can use the prebuilt image without signing in. Set these values in `.env`:
+
+```dotenv
+APP_IMAGE=ghcr.io/zeon1001/business-contact-search:main
+APP_PULL_POLICY=always
+```
+
+Then use `docker compose pull app` instead of `docker compose build --pull app` in the installation and upgrade commands. Pin `APP_IMAGE` to a tested commit-SHA tag for a repeatable image release. GitHub Actions still needs its built-in `GITHUB_TOKEN` with package write permission to publish images; this publisher authentication is independent of anonymous source downloads or public image pulls. No publisher token belongs in deployment files.
 
 ### 2. Download map data (New Zealand by default)
 
@@ -66,10 +74,10 @@ If an initial import fails, inspect its logs and disk/RAM availability before re
 
 Automatic OSM updates are disabled in this example. Enabling them requires region-specific replication configuration; tile updates also require a matching `.poly` boundary at import time and `UPDATES=enabled` for both import and serving. Configure those using the upstream instructions before the initial import. Updating the GitHub application does not update either map dataset.
 
-### 4. Pull the app and create its database schema
+### 4. Build the app and create its database schema
 
 ```bash
-docker compose pull app
+docker compose build --pull app
 docker compose up -d --wait database
 docker compose run --rm --no-deps app php /usr/local/bin/init-schema.php
 docker compose up -d app
@@ -148,17 +156,17 @@ All paths below are relative to `DATA_ROOT`, not the application source tree:
 
 ### Updates and validation
 
-Back up first, wait for a successful image publication, then pull the new application image and rerun the additive schema updater:
+Back up first, select the source revision you want in `APP_BUILD_CONTEXT`, then build the new application image and rerun the additive schema updater:
 
 ```bash
-docker compose pull app
+docker compose build --pull app
 docker compose run --rm --no-deps app php /usr/local/bin/init-schema.php
 docker compose up -d --no-deps app
 ```
 
 Use `docker compose pull` separately when intentionally upgrading supporting images. Pin tested image digests for production. In particular, the tile example uses `2.3.0` (PostgreSQL 14), and Nominatim uses `5.3` (PostgreSQL 16); their data directories are not interchangeable with newer PostgreSQL major versions.
 
-For local development/testing of an unpublished checkout, use the three local-build settings described above. GitHub Actions validates Compose, builds the image, checks PHP syntax, runs configuration/storage tests, initializes a fresh MySQL database twice, and smoke-tests routing and private-file denial. Country-sized OSM imports are manual deployment checks rather than part of CI.
+For local development/testing of a checkout, set `APP_BUILD_CONTEXT=.` and use the default local image and pull policy. GitHub Actions validates Compose, builds the image, checks PHP syntax, runs configuration/storage tests, initializes a fresh MySQL database twice, and smoke-tests routing and private-file denial. Country-sized OSM imports are manual deployment checks rather than part of CI.
 
 ### Example Compose file
 
@@ -173,11 +181,11 @@ name: business-contact-search
 
 services:
   app:
-    image: ${APP_IMAGE:-ghcr.io/zeon1001/business-contact-search:main}
-    pull_policy: ${APP_PULL_POLICY:-always}
+    image: ${APP_IMAGE:-business-contact-search:local}
+    pull_policy: ${APP_PULL_POLICY:-never}
     build:
-      # Optional source build: set APP_BUILD_CONTEXT=., APP_IMAGE to a local tag,
-      # and APP_PULL_POLICY=never when building an authenticated local clone.
+      # Public GitHub source build; no GitHub account or token is required.
+      # Set APP_BUILD_CONTEXT=. to build a local checkout instead.
       context: ${APP_BUILD_CONTEXT:-https://github.com/zeon1001/Business-Contact-Search.git#main}
     restart: unless-stopped
     ports:
