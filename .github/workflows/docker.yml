@@ -10,8 +10,13 @@ permissions:
 jobs:
   app:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     env:
       APP_BUILD_CONTEXT: .
+      APP_IMAGE: business-contact-search:local
+      APP_PULL_POLICY: never
       MYSQL_INNODB_BUFFER_POOL_SIZE: 256M
       MYSQL_PASSWORD: ci-database-password
       MYSQL_ROOT_PASSWORD: ci-root-password
@@ -49,6 +54,17 @@ jobs:
           for path in config/bootstrap.php database/schema_application.sql app/models/ContainerSettings.php data/database-backups/example.sql.gz; do
             test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18090/$path")" = 403
           done
+      - name: Publish validated application image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          registry_image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag business-contact-search:local "$registry_image:$GITHUB_SHA"
+          docker tag business-contact-search:local "$registry_image:main"
+          docker push "$registry_image:$GITHUB_SHA"
+          docker push "$registry_image:main"
       - name: Logs and cleanup
         if: always()
         run: |

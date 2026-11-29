@@ -50,7 +50,8 @@ class SchemaTestDatabase {
 $root = __DIR__ . '/../database/';
 $files = array_map(function($file) use ($root) { return $root . $file; }, ['schema_application.sql','schema_business_matches.sql','schema_page_sessions.sql','schema_managed_businesses.sql','schema_business_social_media.sql']);
 $definitions = SchemaUpdater::definitions($files);
-verify(count($definitions) === 23, 'All 23 current application tables must be covered');
+verify(count($definitions) === 25, 'All 25 current application tables must be covered');
+verify(isset($definitions['managed_business_contacts'], $definitions['managed_business_memberships']), 'Contacts and membership history must be included');
 verify(isset($definitions['managed_businesses']['columns']['deleted_at']), 'Soft deletion must be included');
 verify(isset($definitions['managed_businesses']['columns']['logo_path']), 'Copied logo paths must be included');
 verify(isset($definitions['managed_business_notes'], $definitions['managed_business_note_attachments']), 'Notes and attachments must be included in schema repair');
@@ -60,7 +61,7 @@ verify(count(SchemaUpdater::splitSql("SELECT 'a;b'; /* ; */ SELECT (1 + 2); -- ;
 verify(count(SchemaUpdater::splitSql("price DECIMAL(5,2), status ENUM('a,b','c'), name TEXT COMMENT 'a,b'", ',')) === 3, 'Nested commas must be preserved');
 $db = new SchemaTestDatabase($definitions);
 $result = (new SchemaUpdater($db))->run($files);
-verify($result['success'] && count($result['changes']) === 23, 'Empty databases must get every missing table');
+verify($result['success'] && count($result['changes']) === 25, 'Empty databases must get every missing table');
 $result = (new SchemaUpdater($db))->run($files);
 verify($result['success'] && !$result['changes'], 'A second run must be a no-op');
 foreach(['Favicon','FaviconMime','FaviconURL','BusinessImages','MediaCheckedAt','MediaError','SourceURL','FinalURL','LastAttemptAt','DownloadStatus','DownloadError','EnrichmentLastRun','EnrichmentAttemptedAt','EnrichmentError'] as $column){
