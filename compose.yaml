@@ -1,0 +1,153 @@
+name: business-contact-search
+
+services:
+  app:
+    image: business-contact-search:${APP_TAG:-local}
+    build:
+      # Set APP_BUILD_CONTEXT=. to build a local checkout instead.
+      context: ${APP_BUILD_CONTEXT:-https://github.com/zeon1001/Business-Contact-Search.git#main}
+    restart: unless-stopped
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-8090}:80"
+    environment:
+      APP_CONTAINER: "1"
+      TZ: ${TZ:-Pacific/Auckland}
+      DB_HOST: database
+      DB_NAME: ${MYSQL_DATABASE:-business_contacts}
+      DB_USER: ${MYSQL_USER:-business_contacts}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      BROWSER_TOKEN: ${BROWSER_TOKEN:?Set BROWSER_TOKEN in .env}
+      OSM_DB_PASSWORD: ${OSM_DB_PASSWORD:?Set OSM_DB_PASSWORD in .env}
+      NOMINATIM_URL: http://nominatim:8080
+      MAP_TILE_URL: /tiles/{z}/{x}/{y}.png
+    volumes:
+      - ${DATA_ROOT:-./runtime}/app-data:/var/www/html/data
+      - ${DATA_ROOT:-./runtime}/uploads:/var/www/html/uploads
+      - ${DATA_ROOT:-./runtime}/schema-exports:/var/www/html/database/schema-exports
+      - ${DATA_ROOT:-./runtime}/settings:/var/lib/business-contact-search
+    depends_on:
+      database:
+        condition: service_healthy
+      browser:
+        condition: service_started
+      osm-tile-server:
+        condition: service_healthy
+      nominatim:
+        condition: service_healthy
+
+  database:
+    image: mysql:8.4
+    restart: unless-stopped
+    # MySQL's small default is unsuitable for large business tables. Increase this
+    # cache for speed, leaving RAM for connections, map services and the host OS.
+    command:
+      - --innodb-buffer-pool-size=${MYSQL_INNODB_BUFFER_POOL_SIZE:-8G}
+      - --max-allowed-packet=256M
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-business_contacts}
+      MYSQL_USER: ${MYSQL_USER:-business_contacts}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - ${DATA_ROOT:-./runtime}/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    stop_grace_period: 2m
+
+  browser:
+    image: ${BROWSER_IMAGE:-ghcr.io/browserless/chromium:latest}
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      TOKEN: ${BROWSER_TOKEN:?Set BROWSER_TOKEN in .env}
+      CONCURRENT: ${BROWSER_CONCURRENT:-5}
+      TIMEOUT: "120000"
+
+  osm-tile-server:
+    image: ${OSM_TILE_IMAGE:-overv/openstreetmap-tile-server:2.3.0}
+    restart: unless-stopped
+    command: run
+    mem_limit: ${OSM_TILE_MEMORY_LIMIT:-8g}
+    shm_size: 1gb
+    environment: &tile-environment
+      PGPASSWORD: ${OSM_DB_PASSWORD:?Set OSM_DB_PASSWORD in .env}
+      THREADS: ${OSM_THREADS:-4}
+      UPDATES: disabled
+    volumes:
+      - ${DATA_ROOT:-./runtime}/osm-database:/data/database
+      - ${DATA_ROOT:-./runtime}/osm-tiles:/data/tiles
+      - ${DATA_ROOT:-./runtime}/osm-style:/data/style
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/database/planet-import-complete && pg_isready -U renderer -d gis && wget -q -O /dev/null http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    stop_grace_period: 2m
+
+  # Run ONCE before normal startup: docker compose --profile setup run --rm osm-import
+  # Never run import against an existing database or concurrently with the tile server.
+  osm-import:
+    profiles: [setup]
+    image: ${OSM_TILE_IMAGE:-overv/openstreetmap-tile-server:2.3.0}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        if test -f /data/database/planet-import-complete; then
+          echo 'Map data is already imported. Use the existing database, or choose a fresh DATA_ROOT for a different region.' >&2
+          exit 1
+        fi
+        chown renderer: /data/tiles /data/style
+        exec /run.sh import
+    environment: *tile-environment
+    mem_limit: ${OSM_TILE_MEMORY_LIMIT:-8g}
+    shm_size: 1gb
+    volumes:
+      - ${DATA_ROOT:-./runtime}/osm-database:/data/database
+      - ${DATA_ROOT:-./runtime}/osm-tiles:/data/tiles
+      - ${DATA_ROOT:-./runtime}/osm-style:/data/style
+      - type: bind
+        source: ${OSM_PBF_PATH:-./maps/new-zealand-latest.osm.pbf}
+        target: /data/region.osm.pbf
+        read_only: true
+        bind:
+          create_host_path: false
+
+  nominatim:
+    image: ${NOMINATIM_IMAGE:-mediagis/nominatim:5.3}
+    restart: unless-stopped
+    shm_size: ${NOMINATIM_SHM_SIZE:-2gb}
+    mem_limit: ${NOMINATIM_MEMORY_LIMIT:-12g}
+    environment:
+      PBF_PATH: /nominatim/data/region.osm.pbf
+      NOMINATIM_PASSWORD: ${NOMINATIM_PASSWORD:?Set NOMINATIM_PASSWORD in .env}
+      THREADS: ${OSM_THREADS:-4}
+      GUNICORN_WORKERS: ${NOMINATIM_WORKERS:-4}
+      POSTGRES_SHARED_BUFFERS: ${NOMINATIM_SHARED_BUFFERS:-2GB}
+      # effective_cache_size is a planner estimate, not a RAM allocation.
+      POSTGRES_EFFECTIVE_CACHE_SIZE: ${NOMINATIM_EFFECTIVE_CACHE_SIZE:-6GB}
+      POSTGRES_WORK_MEM: ${NOMINATIM_WORK_MEM:-16MB}
+      POSTGRES_MAINTENANCE_WORK_MEM: ${NOMINATIM_MAINTENANCE_WORK_MEM:-2GB}
+      POSTGRES_AUTOVACUUM_WORK_MEM: ${NOMINATIM_AUTOVACUUM_WORK_MEM:-512MB}
+      UPDATE_MODE: none
+    volumes:
+      # Includes PostgreSQL data AND the import-finished marker; do not change the
+      # container-side path without checking the selected image's PostgreSQL version.
+      - ${DATA_ROOT:-./runtime}/nominatim:/var/lib/postgresql/16/main
+      - type: bind
+        source: ${OSM_PBF_PATH:-./maps/new-zealand-latest.osm.pbf}
+        target: /nominatim/data/region.osm.pbf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/lib/postgresql/16/main/import-finished && curl -fsS 'http://localhost:8080/status?format=json' >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 120
+      start_period: 10m
+    stop_grace_period: 2m

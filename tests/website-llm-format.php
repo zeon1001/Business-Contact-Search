@@ -1,0 +1,36 @@
+<?php
+require_once __DIR__.'/../app/models/WebsiteLlmRequest.php';
+require_once __DIR__.'/../app/models/WebsiteLlmResponse.php';
+function expectFormat($ok,$message){if(!$ok)throw new RuntimeException($message);}
+$request=WebsiteLlmRequest::build('Qwen/Qwen3.5-9B',1.0,2000,'<html>Company homepage</html>');
+expectFormat($request['chat_template_kwargs']['enable_thinking']===false,'Qwen thinking explicitly disabled');
+expectFormat($request['max_tokens']===2000&&!isset($request['max_completion_tokens']),'configured budget passed with the documented vLLM field');
+expectFormat($request['response_format']['type']==='json_schema','server constrained to JSON');
+$schema=$request['response_format']['json_schema']['schema'];
+expectFormat($schema['required']===['summary','logo_url']&&$schema['additionalProperties']===false,'required extraction shape');
+expectFormat(!isset($request['extra_body']),'SDK wrapper not sent in a direct REST request');
+$other=WebsiteLlmRequest::build('another-provider-model',0.5,1500,'HTML');
+expectFormat($other['max_completion_tokens']===1500&&!isset($other['chat_template_kwargs'])&&!isset($other['response_format']),'provider-specific options not sent to other models');
+$wrap=fn($content,$finish='stop',$reasoning=null,$usage=[])=>json_encode(['choices'=>[['message'=>['content'=>$content,'reasoning_content'=>$reasoning],'finish_reason'=>$finish]],'usage'=>$usage]);
+$valid=json_encode(['summary'=>'A company producing “Premium” aluminium cladding.','logo_url'=>'/logo.png'],JSON_UNESCAPED_UNICODE);
+$parsed=WebsiteLlmResponse::parse($wrap($valid),200);
+expectFormat($parsed['ok']&&str_contains($parsed['summary'],'“Premium”'),'valid JSON with typographic quotes preserved');
+$parsed=WebsiteLlmResponse::parse($wrap($valid,'stop','Private reasoning which must not be stored'),200);
+expectFormat($parsed['ok']&&!str_contains($parsed['summary'],'Private reasoning'),'separate reasoning never becomes the summary');
+$parsed=WebsiteLlmResponse::parse($wrap("<think>Private reasoning</think>\n```json\n$valid\n```"),200);
+expectFormat($parsed['ok']&&!str_contains($parsed['summary'],'Private reasoning'),'complete explicit thinking block separated from final JSON');
+$parsed=WebsiteLlmResponse::parse($wrap('<think>Do not recover this example JSON: '.$valid),200);
+expectFormat(!$parsed['ok']&&str_contains($parsed['error'],'reasoning text'),'JSON inside incomplete reasoning is not accepted');
+$parsed=WebsiteLlmResponse::parse($wrap('','length','Secret reasoning',['completion_tokens'=>2000,'completion_tokens_details'=>['reasoning_tokens'=>1950]]),200);
+expectFormat(!$parsed['ok']&&str_contains($parsed['error'],'output token limit')&&str_contains($parsed['error'],'completion_tokens=2000'),'truncation has an actionable diagnosis');
+expectFormat(str_contains($parsed['error'],'reasoning_tokens=1950')&&!str_contains($parsed['error'],'Secret reasoning'),'only numerical reasoning diagnostics logged');
+$parsed=WebsiteLlmResponse::parse($wrap(null,'stop','Secret reasoning'),200);
+expectFormat(!$parsed['ok']&&str_contains($parsed['error'],'reasoning only'),'reasoning-only response is identified');
+$parsed=WebsiteLlmResponse::parse($wrap('{broken JSON}'),200);
+expectFormat(!$parsed['ok']&&str_contains($parsed['error'],'not valid JSON')&&str_contains($parsed['error'],'finish_reason=stop'),'malformed final output distinguished from truncation');
+$parsed=WebsiteLlmResponse::parse($wrap('{"description":"wrong key"}'),200);
+expectFormat(!$parsed['ok']&&str_contains($parsed['error'],'missing a non-empty summary'),'wrong schema identified');
+$parsed=WebsiteLlmResponse::parse($wrap('{"summary":"Thinking Process: analyse the HTML","logo_url":null}'),200);
+expectFormat(!$parsed['ok'],'reasoning masquerading as a description rejected');
+expectFormat(!WebsiteLlmResponse::parse($wrap($valid),400)['ok'],'HTTP errors cannot be successful completions');
+echo "PASS: Qwen non-thinking structured requests, unchanged generic-provider options, reasoning separation, truncation diagnostics, JSON validation and quotation preservation.\n";

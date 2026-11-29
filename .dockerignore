@@ -1,0 +1,27 @@
+**
+!Dockerfile
+!index.php
+!app/
+!app/**
+!config/
+!config/bootstrap.php
+!css/
+!css/**
+!js/
+!js/**
+!images/
+!images/**
+!public/
+!public/**
+!database/
+!database/schema_application.sql
+!database/schema_business_matches.sql
+!database/schema_page_sessions.sql
+!database/schema_managed_businesses.sql
+!database/schema_business_social_media.sql
+!docker/
+!docker/**
+# Defence in depth: never send machine-local config or its backups to a builder.
+config/config.php*
+**/.env*
+**/*.log

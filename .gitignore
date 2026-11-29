@@ -1,0 +1,58 @@
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Configuration files with credentials
+config/config.php
+config/config.php.*
+pba-geocoding/
+*.code-workspace
+.claude/
+tmpclaude-*
+nul
+runtime/
+maps/
+.env.*
+!.env.example
+data/*
+!data/website-media/
+!data/website-media/.htaccess
+database/schema-exports/*
+!database/schema-exports/README.md
+
+# Uploads (except gitkeep files)
+uploads/*
+!uploads/kml/.gitkeep
+!uploads/logos/.gitkeep
+
+# IDE and editor files
+.env
+.env.local
+
+# PHP composer
+vendor/
+composer.lock
+
+# Session files
+sessions/
+tmp/
+
+# Log files
+logs/
+*.log
+
+# Node modules (if using frontend build tools)
+node_modules/
+.ui-audit/
+data/managed-businesses/logos/
+data/managed-businesses/attachments/
+data/website-media/*
+!data/website-media/.htaccess
+npm-debug.log
+yarn-error.log
+
+# OS files
+.vscode/sftp.json

@@ -1,0 +1,37 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+ const requests=[],pending=new Map(),context={window:{},Map,Set,fetch(url){requests.push(url);return new Promise((resolve,reject)=>pending.set(url,{resolve,reject}));}};
+ vm.createContext(context);vm.runInContext(fs.readFileSync('js/enrichment-map-picker.js','utf8'),context);
+ const {geometry,outlinePaths}=context.window.EnrichmentMapPicker;
+ const outer=[[-36.9,174.8],[-36.9,174.9],[-36.8,174.9],[-36.9,174.8]],hole=[[-36.88,174.83],[-36.87,174.85],[-36.86,174.84]],other=[[-36.7,174.8],[-36.7,174.9],[-36.6,174.9]];
+ const paths=outlinePaths(geometry({polygons:[[outer,hole],[other]]}));assert.equal(paths.length,2,'all KML polygons get previews');assert.equal((paths[0].match(/M/g)||[]).length,2,'holes are retained');assert(!paths.join('').includes('NaN'));
+ assert.equal(geometry({polygon:outer}).length,1,'legacy single-ring geometry supported');assert.equal(geometry({polygon:[]}).length,0,'empty geometry does not invent an outline');
+ const dateline=outlinePaths(geometry({polygon:[[0,179.9],[1,-179.9],[0,-179.9]]}));assert(!dateline.join('').includes('Infinity'),'dateline outlines fit finite bounds');
+ const store=context.window.EnrichmentMapPicker.createStore('/'),snapshots=[];store.subscribe(maps=>snapshots.push(JSON.parse(JSON.stringify(maps))));
+ const respond=(url,data)=>{pending.get(url).resolve({ok:true,json:async()=>({success:true,...data})});pending.delete(url);};
+ const first=store.load(),second=store.load();assert.deepEqual(requests,['/api/maps/list'],'concurrent consumers share the lightweight query');
+ respond('/api/maps/list',{maps:[{id:1,name:'One'},{id:2,name:'Two'},{id:3,name:'Three'}]});
+ const names=await first;await second;
+ assert.equal(names.length,3);assert.equal(snapshots[0][0].name,'One');assert.equal(snapshots[0][0].business_count,undefined,'names are selectable before counts exist');
+ assert(pending.has('/api/maps/stats?summary=1'));assert(pending.has('/api/maps/stats?id=1'));
+ assert(!requests.includes('/api/maps/stats'),'expensive all-map stats never requested');
+ store.prioritize(3);
+ respond('/api/maps/stats?summary=1',{maps:[{id:1,area_sqkm:2,business_count:null,polygon:outer,polygons:[[outer,hole],[other]]},{id:2,area_sqkm:4},{id:3,area_sqkm:6}]});await tick();
+ assert.equal(names[0].polygons.length,2,'background details retain complete KML geometry');
+ assert.equal(names[1].area_sqkm,4);assert.equal(names[1].business_count,undefined,'area loading is independent of counts');
+ respond('/api/maps/stats?id=1',{area_sqkm:2,business_count:100,gm_business_count:0});await tick();
+ assert.equal(names[0].gm_business_count,0,'zero is a real count');assert(pending.has('/api/maps/stats?id=3'),'selected area gets priority');assert(!pending.has('/api/maps/stats?id=2'),'only one expensive count runs at once');
+ pending.get('/api/maps/stats?id=3').reject(Error('Unavailable'));pending.delete('/api/maps/stats?id=3');await tick();assert(names[2].count_error);assert(pending.has('/api/maps/stats?id=2'),'one failed detail request does not block the queue');
+ respond('/api/maps/stats?id=2',{area_sqkm:4,business_count:200,gm_business_count:20});await tick();
+ await store.retry();assert(pending.has('/api/maps/stats?id=3'));respond('/api/maps/stats?id=3',{area_sqkm:6,business_count:300,gm_business_count:30});await tick();assert.equal(names[2].count_error,false);
+ const total=requests.length;await store.load();assert.equal(requests.length,total,'reopening uses cached names and details');
+ // Count results must not erase an independent geometry failure or prevent retrying previews.
+ const failed=context.window.EnrichmentMapPicker.createStore('/failure/');const loading=failed.load();
+ respond('/failure/api/maps/list',{maps:[{id:1,name:'Outline retry'}]});const failureMaps=await loading;
+ pending.get('/failure/api/maps/stats?summary=1').reject(Error('Geometry unavailable'));pending.delete('/failure/api/maps/stats?summary=1');await tick();
+ respond('/failure/api/maps/stats?id=1',{area_sqkm:2,business_count:100,gm_business_count:0});await tick();assert(failureMaps[0].geometry_error);assert.equal(failureMaps[0].area_error,false);
+ await failed.retry();assert(pending.has('/failure/api/maps/stats?summary=1'));respond('/failure/api/maps/stats?summary=1',{maps:[{id:1,area_sqkm:2,polygon:outer}]});await tick();assert.equal(failureMaps[0].geometry_error,false);assert.equal(geometry(failureMaps[0]).length,1);
+ const view=fs.readFileSync('app/views/enrichment/index.php','utf8');assert(!view.includes("fetch(baseUrl + 'api/maps/stats')"),'dialogs no longer request full statistics before names');
+ console.log('PASS: immediate names, shared requests/cache, independent areas, selected-area priority, serialized counts, zero counts and retryable detail failures.');
+})().catch(error=>{console.error(error);process.exitCode=1});

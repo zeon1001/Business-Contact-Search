@@ -1,0 +1,20 @@
+const assert=require('assert/strict'),{page,flush}=require('./helpers/managed-page.cjs');
+(async()=>{
+ const {ids,state,business}=page();await flush();
+ await ids.tbody.children[0].fire('click',{target:{closest:()=>true}});await flush();
+ const body=ids['mb-detail-body'],tabs=body.querySelectorAll('button').filter(b=>b.role==='tab'),panels=body.children.filter(p=>p.role==='tabpanel');
+ assert.deepEqual(tabs.map(t=>t.textContent),['Business details','Contacts','Apollo contact search','Record Admin','Membership history']);
+ assert.equal(panels[0].hidden,false);assert.equal(panels[1].hidden,true);assert.equal(panels[2].hidden,true);
+ assert(panels[3].textContent.includes('Record information'));assert(!panels[0].textContent.includes('Record information'));assert.equal(state.contactRequests.length,0);
+ tabs[3].onclick();assert.equal(panels[3].hidden,false);assert.equal(panels[0].hidden,true);
+ tabs[1].onclick();await flush();assert(panels[1].textContent.includes('Add contact'));assert.equal(state.contactRequests.length,0,'Manual Contacts never loads Apollo');
+ state.contacts=[{full_name:'<script>Example contact</script>',title:'Designer',email:'contact@example.com',direct_phone:'+6491234567',city:'Auckland',country:'NZ',linkedin_url:'javascript:alert(1)'}];
+ tabs[2].onclick();await flush();assert.equal(state.contactRequests.length,1);assert(panels[2].textContent.includes('Designer'));
+ assert(!panels[2].querySelectorAll('a').some(a=>a.href?.startsWith('javascript:')));
+ const search=panels[2].querySelectorAll('button').find(b=>b.textContent==='Search Apollo contacts');
+ await search.onclick();await flush();assert.equal(state.contactRequests[1].action,'search_contacts');assert.equal(state.contactRequests[1].id,business.id);assert(panels[2].textContent.includes('Results saved'));
+ state.contactError='Provider unavailable';await search.onclick();await flush();assert(panels[2].textContent.includes('Provider unavailable'));assert.equal(search.disabled,false);
+ await tabs[1].fire('keydown',{key:'ArrowRight'});assert.equal(tabs[2]['aria-selected'],'true');
+ assert(!body.textContent.toLowerCase().includes('workers'),'Use contacts consistently');
+ console.log('PASS: manual Contacts tab, separate Apollo search, overview/admin separation, accessible navigation, contact links, and error recovery.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

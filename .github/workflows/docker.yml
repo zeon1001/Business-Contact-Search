@@ -1,0 +1,58 @@
+name: Docker validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    env:
+      APP_BUILD_CONTEXT: .
+      MYSQL_INNODB_BUFFER_POOL_SIZE: 256M
+      MYSQL_PASSWORD: ci-database-password
+      MYSQL_ROOT_PASSWORD: ci-root-password
+      BROWSER_TOKEN: ci-browser-token
+      OSM_DB_PASSWORD: ci-osm-password
+      NOMINATIM_PASSWORD: ci-nominatim-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose and build app
+        run: |
+          docker compose config --quiet
+          docker compose build app
+      - name: PHP syntax and database-independent checks
+        run: |
+          docker run --rm --entrypoint sh business-contact-search:local -c 'find app config -name "*.php" -exec php -l {} \; > /tmp/lint.log && ! grep -q "Errors parsing" /tmp/lint.log'
+          docker run --rm --entrypoint php -v "$PWD:/workspace:ro" -w /workspace business-contact-search:local tests/container-settings.php
+          docker run --rm --entrypoint php -v "$PWD:/workspace:ro" -w /workspace business-contact-search:local tests/filesystem-usage.php
+          docker run --rm --entrypoint php -v "$PWD:/workspace:ro" -w /workspace business-contact-search:local tests/schema-updater.php
+          node tests/storage-info-ui.cjs
+          node tests/docker-deployment.cjs
+      - name: Initialize a fresh MySQL database twice
+        run: |
+          docker compose up -d --wait database
+          docker compose run --rm --no-deps app php /usr/local/bin/init-schema.php
+          docker compose run --rm --no-deps app php /usr/local/bin/init-schema.php
+      - name: Check routing and private-file protection
+        run: |
+          docker compose run -d --no-deps --name app-smoke -p 127.0.0.1:18090:80 app
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18090/healthz; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:18090/settings >/dev/null
+          curl -fsS http://127.0.0.1:18090/api/config/load | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["success"] and d["config_writable"]'
+          for path in config/bootstrap.php database/schema_application.sql app/models/ContainerSettings.php data/database-backups/example.sql.gz; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:18090/$path")" = 403
+          done
+      - name: Logs and cleanup
+        if: always()
+        run: |
+          docker logs app-smoke 2>&1 || true
+          docker compose logs database
+          docker rm -f app-smoke 2>/dev/null || true
+          docker compose down

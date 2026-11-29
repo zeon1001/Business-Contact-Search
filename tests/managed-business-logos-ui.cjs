@@ -1,0 +1,15 @@
+﻿const assert=require('assert/strict'),{page,flush}=require('./helpers/managed-page.cjs');
+(async()=>{
+ const {ids,state,inputs}=page();await flush();assert(ids.tbody.children[0].children[0].children[0].children[0].src.includes('business_id=1'));
+ ids['mb-add'].onclick();const fields=inputs();fields.name.value='Example';fields.street_address.value='1 Queen';
+ const co={token:'co',source_type:'companies_office',source_record_id:'99',looked_up_at:'2026-11-06',has_enriched_logo:true,fields:{name:'Example Limited',street_address:'1 Queen Street',phone:'111',email:'same@example.com',description:'CO description'}};
+ const gm={token:'gm',source_type:'google_maps',source_record_id:'g',looked_up_at:'2026-11-06',has_enriched_logo:true,fields:{name:'Example',street_address:'1 Queen Street',phone:'222',email:'same@example.com',description:'Google description',city:'Auckland',latitude:'-36.8',longitude:'174.7',opening_hours:'{"Mon":"9–5"}',additional_industries:'["Software"]'}};
+ state.matches=[co,gm];await ids['mb-lookup'].onclick();assert.equal(ids['mb-save'].disabled,true);assert(ids['mb-matches'].textContent.includes('Choose a directory for'));await ids['mb-form'].onsubmit({preventDefault(){}});assert.equal(state.saved,null);
+ const choose=async(field,token)=>{const input=ids['mb-matches'].querySelectorAll('input').find(n=>n.name.endsWith('-'+field)&&n.value===token);assert(input,field+' '+token);input.checked=true;await input.fire('change');};
+ await choose('phone','co');await choose('email','gm');await choose('description','gm');await choose('logo_path','gm');await choose('street_address','gm');assert.equal(ids['mb-save'].disabled,false);
+ await ids['mb-form'].onsubmit({preventDefault(){}});assert.equal(state.saved.fields.name,'Example');assert.equal(state.saved.fields.street_address,'1 Queen Street');assert.equal(state.saved.fields.phone,'111');assert.equal(state.saved.origins.phone,'co');assert.equal(state.saved.logo_source_token,'gm');assert.equal(state.saved.fields.city,'Auckland');assert.equal(state.saved.origins.geocode,'gm');assert.equal(JSON.stringify(state.saved.fields.opening_hours),'{"Mon":"9–5"}');assert.equal(state.saved.origins.additional_industries,'gm');
+ ids['mb-add'].onclick();fields.name.value='Example';fields.street_address.value='1 Queen';state.matches=[gm];await ids['mb-lookup'].onclick();assert.equal(ids['mb-save'].disabled,false);ids['mb-use-comparison'].onclick();assert.equal(ids['mb-selected-logo'].hidden,false);
+ fields.logo_url.value='https://example.com/manual.png';await fields.logo_url.fire('input');fields.phone.value='Manual number';await fields.phone.fire('input');assert.equal(ids['mb-selected-logo'].hidden,true);
+ await ids['mb-form'].onsubmit({preventDefault(){}});assert.equal(state.saved.logo_source_token,'');assert.equal(state.saved.fields.phone,'Manual number');assert(!Object.hasOwn(state.saved.origins,'phone'));
+ console.log('PASS: add-business matrix, blocking unresolved blank choices, same-value source prompts, selected/automatic field imports, JSON and coordinate attribution, logo copies, and manual overrides.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,0 +1,31 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Managed-business attachments and copied logos are served by controlled APIs.
+    RewriteRule ^data/managed-businesses(?:/|$) - [F,L]
+    RewriteRule ^data/website-media(?:/|$) - [F,L]
+
+    # Set base directory
+    RewriteBase /business-contact-search/
+
+    # **DO NOT** process requests for real files
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # **DO NOT** process requests for real directories
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # All other requests go to index.php
+    RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>
+
+# Optional: Disable directory listing
+<IfModule mod_autoindex.c>
+    Options -Indexes
+</IfModule>
+
+# Optional: Set default character encoding
+<IfModule mod_mime.c>
+    AddCharset UTF-8 .html .css .js .json
+</IfModule>

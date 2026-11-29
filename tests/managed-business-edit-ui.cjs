@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict');
+const {page,flush}=require('./helpers/managed-page.cjs');
+(async()=>{
+    const p=page();await flush();
+    const edit=p.all.find(n=>n.textContent==='Edit'&&n.tagName==='BUTTON');
+    assert.ok(edit,'Each list row has an Edit action');
+    await edit.onclick({stopPropagation(){}});await flush();
+    assert.equal(p.ids['mb-edit-dialog'].open,true);
+    const input=key=>p.env.document.getElementById('mb-edit-'+key);
+    assert.equal(input('name').value,'Example');
+    assert.equal(input('description').value,'Managed description');
+    for(const key of ['logo_url','favicon_url','additional_industries','opening_hours','business_images','notes','latitude','longitude'])assert.ok(input(key),'Editable '+key);
+    const submit=()=>p.ids['mb-edit-form'].onsubmit({preventDefault(){}});
+    await submit();assert.equal(p.state.updates.length,0,'No-op is not submitted');
+    input('name').value='Renamed';input('phone').value='123';input('latitude').value='-36.8';input('longitude').value='174.7';
+    await submit();await flush();
+    const update=p.state.updates[0];
+    assert.equal(update.action,'update');assert.equal(update.id,'1');
+    assert.deepEqual(JSON.parse(JSON.stringify(update.fields)),{name:'Renamed',phone:'123',latitude:'-36.8',longitude:'174.7'});
+    assert.equal(update.baseline.name,'Example');assert.equal(update.baseline.phone,null);
+    assert.equal(p.ids['mb-edit-dialog'].open,false);assert.match(p.ids['mb-delete-status'].textContent,/change history/);
+    p.ids['mb-edit'].onclick();input('email').value='hello@example.com';p.state.updateError='The saved email changed while you were editing.';
+    await submit();assert.equal(p.ids['mb-edit-dialog'].open,true);assert.match(p.ids['mb-edit-status'].textContent,/changed while/);assert.equal(p.ids['mb-edit-save'].disabled,false);
+    p.ids['mb-edit-cancel'].onclick();assert.equal(p.ids['mb-edit-dialog'].open,false);
+    console.log('Managed business edit UI checks passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

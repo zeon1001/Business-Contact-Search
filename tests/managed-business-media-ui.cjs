@@ -1,0 +1,21 @@
+const assert=require('assert/strict'),{page,flush}=require('./helpers/managed-page.cjs');
+(async()=>{
+ const {ids,state,inputs,business}=page();await flush();ids['mb-add'].onclick();const fields=inputs();
+ assert.equal(fields.website_url.type,'text');fields.name.value='Zyber';fields.street_address.value='1 Queen Street';fields.website_url.value='www.zyber.co.nz';
+ const images=[{source_url:'https://www.zyber.co.nz/office.png',alt:'Office',path:'data/website-media/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png'}];
+ state.matches=[{token:'gm',source_type:'google_maps',source_record_id:'1',looked_up_at:'2026-11-08',has_enriched_favicon:true,fields:{name:'Zyber',street_address:'1 Queen Street',business_images:JSON.stringify(images)}}];
+ await ids['mb-lookup'].onclick();assert(ids['mb-matches'].textContent.includes('Downloaded favicon'));assert(ids['mb-matches'].textContent.includes('Business images'));
+ await ids['mb-form'].onsubmit({preventDefault(){}});assert.equal(state.saved.favicon_source_token,'gm');assert.deepEqual(JSON.parse(JSON.stringify(state.saved.fields.business_images)),images);assert.equal(state.saved.origins.business_images,'gm');
+ Object.assign(business,{business_images:JSON.stringify(images),favicon_path:'favicons/copied.png',favicon_url:'https://example.com/favicon.png',deleted_at:null,latitude:'-36.9166',longitude:'174.8230829'});
+ await ids.tbody.children[0].fire('click',{target:{closest:()=>true}});await flush();
+ const detail=ids['mb-detail-body'];
+ const photoLink=detail.querySelectorAll('a').find(a=>a.href?.includes('kind=image'));
+ assert(photoLink);assert(photoLink.href.includes('business_id=1&index=0'));assert.equal(photoLink.children[0].src,photoLink.href);
+ assert(!detail.querySelectorAll('a').some(a=>a.href===images[0].source_url));
+ assert(detail.textContent.includes('Business images'));
+ for(const text of ['Deleted at','Downloaded logo path','Downloaded favicon path',images[0].path,images[0].source_url,'logos/copied.png','favicons/copied.png'])assert(!detail.textContent.includes(text),text);
+ assert(detail.querySelectorAll('a').some(a=>a.href===business.favicon_url),'Favicon URL is visible with its inline editor');
+ const mapButton=detail.querySelectorAll('a').find(a=>a.className==='btn btn-secondary mb-osm-button');
+ assert(mapButton);assert(mapButton.href.includes('mlat=-36.9166&mlon=174.8230829'));assert.equal(mapButton.children[0].tagName,'IMG');assert.equal(mapButton.children[1].textContent,'Open in OpenStreetMap');
+ console.log('PASS: bare-domain input and selected favicon/photo enrichment during creation.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
